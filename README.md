@@ -1,8 +1,7 @@
-# Inventario inicial y final Plasticauchos
+# Web inventario Plasticauchos
 
-Landing para que el personal en punto registre el inventario inicial y final.
+Página para celular donde cada persona registra su inventario inicial y final. Se publica con GitHub Pages desde la rama `Web`.
 
-| Rama | Contenido |
-|---|---|
-| `Proxy` | Back en Express, publicado en Railway |
-| `Web` | Front, publicado con GitHub Pages |
+Los datos y las reglas están en el proxy (rama `Proxy`, en Railway). Su dirección está en `PROXY_URL`, al inicio de `script.js`.
+
+Para probar en local, abrir la página desde `localhost` con el proxy corriendo en el puerto 3000.
