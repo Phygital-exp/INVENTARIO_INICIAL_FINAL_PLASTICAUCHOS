@@ -29,7 +29,7 @@ const db = {
         { CEDULA: 664, SAP: 1, FECHA_INGRESO: HOY, ESTADO: "FUERA DEL PUNTO", created: "1" },
         { CEDULA: 664, SAP: 3, FECHA_INGRESO: HOY, ESTADO: "EN PUNTO", created: "2" },
     ],
-    pdv_plastico: [1, 2, 3].map((n) => ({ SAP: n, PDV: `PUNTO ${n}`, POBLACION: "CALI" })),
+    pdv_plastico: [1, 2, 3].map((n) => ({ SAP: n, PDV: `PUNTO ${n}`, POBLACION: "CALI", DIRECCION: `Calle ${n}` })),
     productos_plastico: [
         producto(1, 10, "ARES NG", "ARES", 34), producto(1, 10, "ARES NG", "ARES", 35),
         producto(1, 20, "ZOE BL", "ZOE", 36), producto(3, 30, "NIX BL", "NIX", 24), producto(3, 30, "NIX BL", "NIX", 25),
@@ -89,7 +89,7 @@ test("cédula e ingreso", async () => {
     assert.match(ayer.error, /bot/);
     assert.equal((await pedir("GET", "/ingreso/333")).codigo, "PDV_SIN_PRODUCTOS");
     const ok = await pedir("GET", "/ingreso/111");
-    assert.deepEqual(ok.visita, { nombre: "ANA PRUEBAS", cedula: "111", pdv: "PUNTO 1", sap: "1", poblacion: "CALI" });
+    assert.deepEqual(ok.visita, { nombre: "ANA PRUEBAS", cedula: "111", pdv: "PUNTO 1", sap: "1", poblacion: "CALI", direccion: "CALLE 1" });
     assert.equal(ok.inventarios.inicial.disponible, true);
     assert.equal(ok.inventarios.final.disponible, false);
 });

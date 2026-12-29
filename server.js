@@ -206,6 +206,7 @@ async function consultarVisita(cedula) {
         sap,
         nombre: mayusculas(primero(ingreso, ["USUARIO", "NOMBRE", "NOMBRE_USUARIO"]) ?? usuario?.NOMBRE),
         telefono: numeroOTexto(primero(ingreso, ["TELEFONO", "CELULAR"]) ?? usuario?.TELEFONO),
+        direccion: mayusculas(pdv?.DIRECCION),
         pdv: mayusculas(pdv?.PDV ?? primero(ingreso, ["NOMBRE_PDV", "PDV"])),
         poblacion: mayusculas(pdv?.POBLACION ?? primero(ingreso, ["CIUDAD_PDV", "POBLACION", "CIUDAD"])),
     };
@@ -339,7 +340,7 @@ async function abrirInventario(tipo, visita) {
     return inventario;
 }
 
-const datosVisita = (v) => ({ nombre: v.nombre, cedula: v.cedula, pdv: v.pdv, sap: v.sap, poblacion: v.poblacion });
+const datosVisita = (v) => ({ nombre: v.nombre, cedula: v.cedula, pdv: v.pdv, sap: v.sap, poblacion: v.poblacion, direccion: v.direccion });
 
 function vistaInventario(tipo, visita, { productos, registros }) {
     const resumen = resumir(productos, registros);
