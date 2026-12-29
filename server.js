@@ -219,7 +219,7 @@ async function consultarVisita(cedula) {
 const clave = (producto, talla) => `${mayusculas(producto)}|${texto(talla)}`;
 const cacheProductos = new Map();
 
-async function obtenerProductos(sap) {
+async function obtenerProductos({ sap, pdv, poblacion, nombre }) {
     const guardado = cacheProductos.get(sap);
     if (guardado && Date.now() < guardado.expira) return guardado.productos;
 
@@ -236,7 +236,7 @@ async function obtenerProductos(sap) {
     }
     if (!unicos.size) {
         throw new ErrorApi(409, "PDV_SIN_PRODUCTOS",
-            "Tu punto de venta no tiene productos asignados. Avísale a tu supervisor.");
+            `El punto ${[pdv, poblacion].filter(Boolean).join(", ")} (SAP ${sap}) no tiene productos asignados. Avísale a tu supervisor.`, { nombre });
     }
     const productos = [...unicos.values()].sort((a, b) => a.modelo.localeCompare(b.modelo)
         || a.producto.localeCompare(b.producto) || Number(a.talla) - Number(b.talla));
@@ -308,7 +308,7 @@ function cerrarGeneral(tipo, visita, registros) {
 }
 
 async function estadoInventario(tipo, visita) {
-    const [productos, registros] = await Promise.all([obtenerProductos(visita.sap), obtenerRegistros(tipo, visita)]);
+    const [productos, registros] = await Promise.all([obtenerProductos(visita), obtenerRegistros(tipo, visita)]);
     const resumen = resumir(productos, registros);
     if (resumen.estado === TERMINADO && [...registros.values()].some((r) => r.ESTADO_GENERAL !== TERMINADO)) {
         cerrarGeneral(tipo, visita, registros);

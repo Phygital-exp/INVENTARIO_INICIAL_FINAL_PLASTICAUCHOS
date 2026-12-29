@@ -87,7 +87,9 @@ test("cédula e ingreso", async () => {
     const ayer = await pedir("GET", "/ingreso/222");
     assert.equal(ayer.codigo, "SIN_INGRESO");
     assert.match(ayer.error, /bot/);
-    assert.equal((await pedir("GET", "/ingreso/333")).codigo, "PDV_SIN_PRODUCTOS");
+    const sinProductos = await pedir("GET", "/ingreso/333");
+    assert.equal(sinProductos.codigo, "PDV_SIN_PRODUCTOS");
+    assert.match(sinProductos.error, /PUNTO 2, CALI \(SAP 2\)/);
     const ok = await pedir("GET", "/ingreso/111");
     assert.deepEqual(ok.visita, { nombre: "ANA PRUEBAS", cedula: "111", pdv: "PUNTO 1", sap: "1", poblacion: "CALI", direccion: "CALLE 1" });
     assert.equal(ok.inventarios.inicial.disponible, true);
