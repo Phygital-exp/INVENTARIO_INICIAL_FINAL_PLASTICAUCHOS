@@ -11,10 +11,10 @@ const TERMINADO = "TERMINADO";
 
 // Errores que sacan a la persona del inventario y qué se le muestra
 const BLOQUEOS = {
-    SIN_INGRESO: { icono: "📍", titulo: "Te falta el ingreso de hoy" },
-    YA_SALIO: { icono: "🚪", titulo: "Ya marcaste salida" },
-    INGRESO_SIN_PDV: { icono: "📍", titulo: "Tu ingreso no tiene punto de venta" },
-    PDV_SIN_PRODUCTOS: { icono: "📦", titulo: "Punto sin productos" },
+    SIN_INGRESO: { icono: "pin", titulo: "Te falta el ingreso de hoy" },
+    YA_SALIO: { icono: "salida", titulo: "Ya marcaste salida" },
+    INGRESO_SIN_PDV: { icono: "pin", titulo: "Tu ingreso no tiene punto de venta" },
+    PDV_SIN_PRODUCTOS: { icono: "caja", titulo: "Punto sin productos" },
 };
 
 // ------------------------------------
@@ -32,6 +32,21 @@ const editando = new Set();   // ids ya enviados que se están corrigiendo
 const $ = (id) => document.getElementById(id);
 const pantalla = $("pantalla");
 
+// Íconos de línea, dibujados aquí para no depender de otra página
+const TRAZOS = {
+    pin: '<path d="M12 21s7-6.2 7-11.500a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    check: '<path d="M5 12.500l4.5 4.500L19 7.5"/>',
+    lupa: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    sol: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.600L7 7M17 17l1.4 1.400M5.6 18.400L7 17M17 7l1.4-1.4"/>',
+    luna: '<path d="M20 14.500A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.500z"/>',
+    candado: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    caja: '<path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/>',
+    salida: '<path d="M14 4H6v16h8M10 12h10M17 8.500l3.5 3.5-3.5 3.5"/>',
+    persona: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.6-4 3.4-6 7-6s6.4 2 7 6"/>',
+    zapato: '<path d="M3 8v9h18v-2.500c0-1.8-1.3-2.7-3-3l-4.5-1L10 7C8 9 5.5 9 3 8zM3 14h18"/>',
+};
+const icono = (nombre) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${TRAZOS[nombre]}</svg>`;
+
 // ------------------------------------
 // UTILIDADES
 // ------------------------------------
@@ -41,8 +56,10 @@ function esc(valor) {
 
 const normalizar = (t) => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
 
-function mostrar(html, { atras = null } = {}) {
+function mostrar(html, { atras = null, punto = Boolean(cedula) } = {}) {
     pantalla.innerHTML = html;
+    pintarPunto(punto);
+    $("titulo").textContent = inventario ? nombreTipo() : "Inventario Plasticauchos";
     $("aviso").hidden = true;
     volver = atras;
     $("btnVolver").hidden = !atras;
@@ -111,6 +128,40 @@ async function resolverError(err) {
 }
 
 // ------------------------------------
+// PUNTO DE VENTA (siempre visible)
+// ------------------------------------
+const lugar = () => [visita.direccion, visita.poblacion].filter(Boolean).map(esc).join(" · ");
+
+// Ficha completa: se muestra en la pantalla de inicio
+function fichaPunto(accion) {
+    return `
+        <section class="ficha">
+            <p class="ficha-titulo">${icono("pin")} ${accion}</p>
+            <div class="ficha-cuerpo">
+                <strong>${esc(visita.pdv)}</strong>
+                <dl>
+                    ${visita.direccion ? `<div><dt>Dirección</dt><dd>${esc(visita.direccion)}</dd></div>` : ""}
+                    <div><dt>Ciudad</dt><dd>${esc(visita.poblacion)}</dd></div>
+                    <div><dt>SAP</dt><dd>${esc(visita.sap)}</dd></div>
+                </dl>
+            </div>
+        </section>`;
+}
+
+// Franja debajo de la barra: aparece cuando la ficha no está a la vista
+const vigia = new IntersectionObserver(([e]) => document.body.classList.toggle("con-punto", !e.isIntersecting), { rootMargin: "-52px 0px 0px" });
+function pintarPunto(visible) {
+    vigia.disconnect();
+    const ficha = pantalla.querySelector(".ficha");
+    const fija = Boolean(visible && visita && !ficha);
+    document.body.classList.toggle("con-punto", fija);
+    document.body.classList.toggle("punto-arriba", fija);
+    if (!visible || !visita) return;
+    $("punto").innerHTML = `<em>${icono("pin")}Estás en</em><span><strong>${esc(visita.pdv)}</strong><small>${lugar()}</small></span>`;
+    if (ficha) vigia.observe(ficha);
+}
+
+// ------------------------------------
 // 1. CÉDULA
 // ------------------------------------
 function pantallaCedula(valor = "") {
@@ -121,7 +172,7 @@ function pantallaCedula(valor = "") {
     try { sessionStorage.removeItem("cedula"); } catch { /* sin almacenamiento */ }
     mostrar(`
         <section class="tarjeta centro">
-            <div class="icono">👋</div>
+            <div class="icono">${icono("persona")}</div>
             <h1>¡Hola!</h1>
             <p>Escribe tu cédula para empezar</p>
             <form id="formCedula" novalidate>
@@ -156,17 +207,17 @@ async function ingresar(numero) {
 }
 
 function pantallaBloqueo(err, numero = cedula) {
-    const { icono, titulo } = BLOQUEOS[err.codigo];
+    const bloqueo = BLOQUEOS[err.codigo];
     const nombre = err.nombre || visita?.nombre;
     mostrar(`
         <section class="tarjeta centro">
-            <div class="icono">${icono}</div>
-            <h1>${titulo}</h1>
+            <div class="icono alerta">${icono(bloqueo.icono)}</div>
+            <h1>${bloqueo.titulo}</h1>
             ${nombre ? `<p class="fuerte">${esc(nombre)}</p>` : ""}
             <p>${esc(err.message)}</p>
             <button class="btn" id="reintentar">${err.codigo === "PDV_SIN_PRODUCTOS" ? "Revisar de nuevo" : "Ya lo hice, revisar de nuevo"}</button>
             <button class="btn claro" id="otra">Usar otra cédula</button>
-        </section>`);
+        </section>`, { punto: false });
     $("reintentar").onclick = () => ingresar(numero);
     $("otra").onclick = () => pantallaCedula();
 }
@@ -174,33 +225,29 @@ function pantallaBloqueo(err, numero = cedula) {
 // ------------------------------------
 // 2. MENÚ: INICIAL O FINAL
 // ------------------------------------
-function tarjetaTipo(tipo, icono, titulo, ayuda) {
+function tarjetaTipo(tipo, dibujo, titulo, ayuda) {
     const inv = inventarios[tipo];
     const listo = inv.estado === TERMINADO;
-    const texto = listo ? "✅ Terminado"
-        : tipo === "final" && inventarios.inicial.estado !== TERMINADO ? "🔒 Primero termina el inicial"
+    const texto = listo ? `${icono("check")} Terminado`
+        : tipo === "final" && inventarios.inicial.estado !== TERMINADO ? `${icono("candado")} Primero termina el inicial`
             : inv.estado === "PENDIENTE" ? "Toca para empezar" : `Continuar · ${inv.modelosTerminados} de ${inv.modelosTotal} modelos`;
     return `
         <button class="opcion ${listo ? "listo" : inv.disponible ? "" : "bloqueado"}" data-tipo="${tipo}" type="button">
-            <span class="opcion-icono">${icono}</span>
+            <span class="opcion-icono ${tipo}">${icono(dibujo)}</span>
             <span><strong>${titulo}</strong><small>${ayuda}</small><em>${texto}</em></span>
         </button>`;
-}
-
-function encabezado() {
-    return `<p class="punto">📍 <strong>${esc(visita.pdv)}</strong><br>${esc(visita.poblacion)} · SAP ${esc(visita.sap)}</p>`;
 }
 
 function pantallaMenu() {
     inventario = modeloActual = null;
     const todo = inventarios.inicial.estado === TERMINADO && inventarios.final.estado === TERMINADO;
     mostrar(`
-        <h1>Bienvenido(a), ${esc(visita.nombre)}</h1>
-        ${encabezado()}
-        ${todo ? `<div class="nota ok">🎉 Ya terminaste los dos inventarios de hoy. Puedes volver al bot.</div>`
+        <div class="saludo"><span>Bienvenido(a)</span><h1>${esc(visita.nombre)}</h1></div>
+        ${fichaPunto("Estás haciendo inventario en")}
+        ${todo ? `<div class="nota ok">Ya terminaste los dos inventarios de hoy. Puedes volver al bot.</div>`
             : `<h2>¿Qué inventario vas a hacer?</h2>`}
-        ${tarjetaTipo("inicial", "🌅", "Inventario inicial", "Al empezar la jornada")}
-        ${tarjetaTipo("final", "🌙", "Inventario final", "Antes de salir del punto")}`);
+        ${tarjetaTipo("inicial", "sol", "Inventario inicial", "Al empezar la jornada")}
+        ${tarjetaTipo("final", "luna", "Inventario final", "Antes de salir del punto")}`);
     pantalla.querySelectorAll("[data-tipo]").forEach((b) => { b.onclick = () => abrirInventario(b.dataset.tipo); });
 }
 
@@ -218,10 +265,12 @@ async function abrirInventario(tipo) {
     }
 }
 
+const pares = (n) => `${n} ${Number(n) === 1 ? "par" : "pares"}`;
 const nombreTipo = () => `Inventario ${inventario.tipo}`;
 const buscador = (texto) => `
     <div class="buscador">
-        <input id="buscar" type="search" autocomplete="off" placeholder="🔍 ${texto}" aria-label="${texto}">
+        ${icono("lupa")}
+        <input id="buscar" type="search" autocomplete="off" placeholder="${texto}" aria-label="${texto}">
     </div>`;
 
 // Cada palabra debe estar en el nombre, el modelo o la talla
@@ -236,9 +285,7 @@ function pantallaModelos() {
     mostrar(`
         ${buscador("Buscar producto")}
         <div id="lista">
-            <h1>${nombreTipo()}</h1>
-            <p>Hola, <strong>${esc(visita.nombre)}</strong></p>
-            ${encabezado()}
+            <div class="saludo"><span>Bienvenido(a) a tu ${nombreTipo().toLowerCase()}</span><h1>${esc(visita.nombre)}</h1></div>
             <div class="progreso">
                 <div class="progreso-texto"><span>Modelos terminados</span><strong>${modelosTerminados} de ${modelosTotal}</strong></div>
                 <div class="progreso-barra" role="progressbar" aria-valuenow="${progreso}" aria-valuemin="0" aria-valuemax="100"
@@ -247,8 +294,10 @@ function pantallaModelos() {
             <h2>Elige un modelo</h2>
             <div class="modelos">${modelos.map((m) => `
                 <button class="modelo ${m.estado === TERMINADO ? "listo" : m.guardados ? "proceso" : ""}" data-modelo="${esc(m.modelo)}" type="button">
+                    <i class="miniatura">${icono(m.estado === TERMINADO ? "check" : "zapato")}</i>
                     <strong>${esc(m.modelo)}</strong>
-                    <small>${m.estado === TERMINADO ? "✅ Terminado" : `${m.guardados} de ${m.total} enviados`}</small>
+                    <small>${m.estado === TERMINADO ? "Terminado" : m.guardados ? `${m.guardados} de ${m.total} enviados` : `${m.total} por contar`}</small>
+                    <span class="avance"><span style="width:${(m.guardados / m.total) * 100}%"></span></span>
                 </button>`).join("")}
             </div>
         </div>
@@ -265,7 +314,7 @@ function pantallaModelos() {
             ? hallados.slice(0, 60).map((p, i) => `
                 <button class="hallado" data-i="${i}" type="button">
                     <span><strong>${esc(p.producto)}</strong><small>Talla ${esc(p.talla)} · Modelo ${esc(p.modelo.modelo)}</small></span>
-                    <em>${p.cantidad === null ? "Falta" : `✅ ${p.cantidad}`}</em>
+                    <em class="${p.cantidad === null ? "" : "tiene"}">${p.cantidad === null ? "Falta" : pares(p.cantidad)}</em>
                 </button>`).join("") + (hallados.length > 60 ? `<p class="centro">Hay más resultados. Escribe también la talla.</p>` : "")
             : `<p class="centro">No hay productos con “${esc(consulta)}” en tu punto.</p>`;
         $("hallados").querySelectorAll("[data-i]").forEach((b) => {
@@ -305,9 +354,12 @@ function pantallaModelo(nombre, idProducto) {
 
     mostrar(`
         ${buscador("Buscar producto o talla")}
-        <h1>${esc(nombre)}</h1>
+        <div class="progreso">
+            <h1>${esc(nombre)}</h1>
+            <div class="progreso-barra"><div id="avance"></div></div>
+            <p class="contador" id="contador"></p>
+        </div>
         <p class="ayuda">Escribe cuántos pares tienes y toca <strong>Enviar</strong>. Si no tienes, escribe <strong>0</strong>.</p>
-        <p class="contador" id="contador"></p>
         <div id="productos">${[...grupos].map(([producto, tallas]) => `
             <section class="grupo">
                 <h2>${esc(producto)}</h2>
@@ -361,8 +413,9 @@ function actualizarContador() {
     const { productos } = obtenerModelo();
     const enviados = productos.filter(estaEnviado).length;
     const faltan = productos.length - enviados;
+    $("avance").style.width = `${(enviados / productos.length) * 100}%`;
     $("contador").textContent = faltan ? `${enviados} de ${productos.length} enviados · Faltan ${faltan}`
-        : `✅ ${enviados} de ${productos.length} enviados. Ya puedes finalizar.`;
+        : `${enviados} de ${productos.length} enviados. Ya puedes finalizar.`;
 }
 
 function editar(fila) {
@@ -445,7 +498,8 @@ async function finalizarModelo() {
     const faltantes = obtenerModelo().productos.filter((p) => !estaEnviado(p));
     if (faltantes.length) return mostrarFaltantes(faltantes);
 
-    const r = await preguntar(`<h2>¿Finalizar ${esc(modeloActual)}?</h2><p>Después de finalizar <strong>ya no podrás cambiar</strong> las cantidades de este modelo.</p>`,
+    const r = await preguntar(`<h2>¿Finalizar ${esc(modeloActual)}?</h2><p>Después de finalizar <strong>ya no podrás cambiar</strong> las cantidades de este modelo.</p>
+        <p class="donde">${icono("pin")}<span><strong>${esc(visita.pdv)}</strong><br>${lugar()}</span></p>`,
         [{ texto: "Sí, finalizar", valor: "si", clase: "verde" }, { texto: "No, seguir revisando", valor: "", clase: "claro" }]);
     if (r !== "si") return;
 
@@ -477,9 +531,10 @@ function pantallaTerminado() {
     const esInicial = inventario.tipo === "inicial";
     mostrar(`
         <section class="tarjeta centro">
-            <div class="icono">🎉</div>
+            <div class="icono ok">${icono("check")}</div>
             <h1>¡Terminaste el inventario ${inventario.tipo}!</h1>
             <p>Todo quedó guardado, <strong>${esc(visita.nombre)}</strong>.</p>
+            <p class="donde">${icono("pin")}<span><strong>${esc(visita.pdv)}</strong><br>${lugar()}</span></p>
             <p>${esInicial
                 ? "Ya puedes volver al bot. Antes de marcar tu salida, regresa aquí para hacer el inventario final."
                 : "Ya terminaste los dos inventarios de hoy. Puedes volver al bot si necesitas hacer otra acción."}</p>
