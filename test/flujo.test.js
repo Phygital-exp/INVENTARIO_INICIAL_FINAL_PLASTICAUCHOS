@@ -15,7 +15,9 @@ const db = {
         ...[555, 661, 662, 663, 664].map((CEDULA) => ({ CEDULA, NOMBRE: `Persona ${CEDULA}`, TELEFONO: 304 })),
     ],
     ingreso_salida_plastico: [
-        { CEDULA: 111, SAP: 1, ESTADO: "En punto", FECHA_INGRESO: `${HOY}T00:00:00`, created: "2" },
+        // Igual a como lo guarda el bot
+        { CEDULA: 111, TELEFONO: 300, CIUDAD_USUARIO: "BOGOTA", FECHA: `${HOY}T00:00:00`, HORA: "04:01:42 PM", USUARIO: "ANA PRUEBAS",
+            ESTADO: "EN PDV", CIUDAD_PDV: "CALI", NOMBRE_PDV: "PUNTO 1", SAP_PDV: 1, UBICACION_INGRESO: "(1, 1)", created: "2" },
         { CEDULA: 222, SAP: 1, FECHA_INGRESO: `${AYER}T00:00:00`, created: "1" },
         { CEDULA: 333, SAP: 2, FECHA_INGRESO: HOY.split("-").reverse().join("/"), created: "1" },
         { CEDULA: 444, SAP: 3, created: new Date().toISOString().slice(0, 23) },
