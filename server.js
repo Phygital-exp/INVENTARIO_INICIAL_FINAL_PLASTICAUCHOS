@@ -29,10 +29,12 @@ const TIPOS = {
 
 const EN_PROCESO = "EN PROCESO";
 const TERMINADO = "TERMINADO";
+const EN_PUNTO = "EN PUNTO";
 const ZONA_HORARIA = "America/Bogota";
 const CANTIDAD_MAXIMA = 99999;
 const ENVIOS_SIMULTANEOS = 8;
 const CACHE_MS = 5 * 60 * 1000;
+const CACHE_VISITA_MS = 30 * 1000; // corto: al marcar salida se debe bloquear pronto
 const TIEMPO_MAXIMO_MS = 30 * 1000;
 
 app.use(cors({ origin: ALLOWED_ORIGINS }));
@@ -149,7 +151,15 @@ function diaIngreso(ingreso) {
     return Number.isNaN(creado.getTime()) ? "" : diaBogota(creado);
 }
 
-// Al guardar cantidades se reutiliza la visita unos minutos; al ingresar siempre se consulta de nuevo
+// La salida puede venir como ESTADO distinto de "EN PUNTO", como fecha u hora de salida, o como registro aparte
+function yaSalio(ingreso) {
+    const estado = mayusculas(ingreso.ESTADO);
+    return (estado !== "" && estado !== EN_PUNTO)
+        || primero(ingreso, ["FECHA_SALIDA", "HORA_SALIDA"]) !== null
+        || ["TIPO", "REGISTRO", "ACCION"].some((campo) => mayusculas(ingreso[campo]) === "SALIDA");
+}
+
+// Al guardar cantidades se reutiliza la visita unos segundos; en lo demás siempre se consulta de nuevo
 const cacheVisitas = new Map();
 
 async function obtenerVisita(valorCedula) {
@@ -179,6 +189,12 @@ async function consultarVisita(cedula) {
             { nombre: mayusculas(usuario.NOMBRE) });
     }
 
+    if (yaSalio(ingreso)) {
+        throw new ErrorApi(409, "YA_SALIO",
+            "Ya registraste tu salida del punto de venta, por eso no puedes hacer inventario. Si sigues en el punto, vuelve al bot y registra tu ingreso.",
+            { nombre: mayusculas(primero(ingreso, ["NOMBRE", "NOMBRE_USUARIO"]) ?? usuario?.NOMBRE) });
+    }
+
     const sap = texto(primero(ingreso, ["SAP_PDV", "SAP"]));
     if (!sap) {
         throw new ErrorApi(409, "INGRESO_SIN_PDV",
@@ -194,7 +210,7 @@ async function consultarVisita(cedula) {
         poblacion: mayusculas(pdv?.POBLACION ?? primero(ingreso, ["POBLACION", "CIUDAD"])),
     };
     for (const [k, v] of cacheVisitas) if (Date.now() >= v.expira) cacheVisitas.delete(k);
-    cacheVisitas.set(cedula, { visita, dia: hoy(), expira: Date.now() + CACHE_MS });
+    cacheVisitas.set(cedula, { visita, dia: hoy(), expira: Date.now() + CACHE_VISITA_MS });
     return visita;
 }
 
@@ -228,29 +244,28 @@ async function obtenerProductos(sap) {
 }
 
 // ========== INVENTARIOS ==========
-// Un inventario es: tipo (inicial/final) + punto de venta + día.
+// Un inventario es: tipo (inicial/final) + persona + punto de venta + día.
 // registros: Map clave producto|talla -> documento guardado en la base
 const cacheInventarios = new Map();
+const idInventario = (tipo, { cedula, sap }) => `${tipo}|${cedula}|${sap}|${hoy()}`;
 
-async function obtenerRegistros(tipo, sap) {
+async function obtenerRegistros(tipo, visita) {
     const dia = hoy();
-    const id = `${tipo}|${sap}|${dia}`;
+    const id = idInventario(tipo, visita);
     const guardado = cacheInventarios.get(id);
     if (guardado && Date.now() < guardado.expira) return guardado.registros;
 
     for (const [k, v] of cacheInventarios) if (Date.now() >= v.expira) cacheInventarios.delete(k);
     const registros = new Map();
-    const filas = (await consultar(TIPOS[tipo].coleccion, { SAP: sap }))
-        .filter((r) => mismo(r.SAP, sap) && diaDe(r.FECHA_REGISTRO) === dia)
+    const filas = (await consultar(TIPOS[tipo].coleccion, { CEDULA: visita.cedula, SAP: visita.sap }))
+        .filter((r) => mismo(r.CEDULA, visita.cedula) && mismo(r.SAP, visita.sap) && diaDe(r.FECHA_REGISTRO) === dia)
         .sort((a, b) => texto(a.created).localeCompare(texto(b.created)));
     for (const r of filas) registros.set(clave(r.PRODUCTO, r.TALLA), r);
     cacheInventarios.set(id, { registros, expira: Date.now() + CACHE_MS });
     return registros;
 }
 
-function olvidarRegistros(tipo, sap) {
-    cacheInventarios.delete(`${tipo}|${sap}|${hoy()}`);
-}
+const olvidarRegistros = (tipo, visita) => cacheInventarios.delete(idInventario(tipo, visita));
 
 const tieneCantidad = (r) => Boolean(r) && /^\d+$/.test(texto(r.CANTIDAD));
 
@@ -280,22 +295,22 @@ function resumir(productos, registros) {
 }
 
 // Marca ESTADO_GENERAL en todos los registros. Si se corta a la mitad, se completa en la siguiente consulta.
-function cerrarGeneral(tipo, sap, registros) {
-    enOrden(`${tipo}|${sap}`, async () => {
+function cerrarGeneral(tipo, visita, registros) {
+    enOrden(idInventario(tipo, visita), async () => {
         const pendientes = [...registros.values()].filter((r) => r.ESTADO_GENERAL !== TERMINADO);
         await enParalelo(pendientes, async (r) => {
             await actualizar(TIPOS[tipo].coleccion, r._id, { ESTADO_GENERAL: TERMINADO });
             r.ESTADO_GENERAL = TERMINADO;
         });
-        if (pendientes.length) console.log(`🏁 ${TIPOS[tipo].registro} ${sap}: estado general terminado`);
-    }).catch((err) => console.error(`❌ Estado general de ${sap}:`, err.message));
+        if (pendientes.length) console.log(`🏁 ${TIPOS[tipo].registro} ${visita.sap}: estado general terminado`);
+    }).catch((err) => console.error(`❌ Estado general de ${visita.sap}:`, err.message));
 }
 
-async function estadoInventario(tipo, sap) {
-    const [productos, registros] = await Promise.all([obtenerProductos(sap), obtenerRegistros(tipo, sap)]);
+async function estadoInventario(tipo, visita) {
+    const [productos, registros] = await Promise.all([obtenerProductos(visita.sap), obtenerRegistros(tipo, visita)]);
     const resumen = resumir(productos, registros);
     if (resumen.estado === TERMINADO && [...registros.values()].some((r) => r.ESTADO_GENERAL !== TERMINADO)) {
-        cerrarGeneral(tipo, sap, registros);
+        cerrarGeneral(tipo, visita, registros);
     }
     return { productos, registros, resumen };
 }
@@ -307,17 +322,17 @@ function validarTipo(valor) {
 }
 
 // Reglas de entrada: no repetir uno terminado y no hacer el final sin completar el inicial
-async function abrirInventario(tipo, sap) {
-    const inventario = await estadoInventario(tipo, sap);
+async function abrirInventario(tipo, visita) {
+    const inventario = await estadoInventario(tipo, visita);
     if (inventario.resumen.estado === TERMINADO) {
         throw new ErrorApi(409, "INVENTARIO_TERMINADO",
             `El inventario ${tipo} de hoy ya está terminado y no se puede volver a realizar.`);
     }
     if (tipo === "final") {
-        const { resumen } = await estadoInventario("inicial", sap);
+        const { resumen } = await estadoInventario("inicial", visita);
         if (resumen.estado !== TERMINADO) {
             throw new ErrorApi(409, "FALTA_INICIAL",
-                "Primero debes terminar el inventario inicial de este punto de venta.",
+                "Primero debes terminar tu inventario inicial de hoy en este punto de venta.",
                 { modelosFaltantes: resumen.modelos.filter((m) => m.estado !== TERMINADO).map((m) => m.modelo) });
         }
     }
@@ -353,7 +368,7 @@ app.get("/", (req, res) => res.json({ status: "ok", service: "proxy-inventario-p
 // 1. Cédula: valida el ingreso de hoy y dice qué inventarios puede hacer
 app.get("/api/ingreso/:cedula", manejar(async (req, res) => {
     const visita = await consultarVisita(validarCedula(req.params.cedula));
-    const [inicial, final] = await Promise.all(["inicial", "final"].map((t) => estadoInventario(t, visita.sap)));
+    const [inicial, final] = await Promise.all(["inicial", "final"].map((t) => estadoInventario(t, visita)));
     const resumen = ({ resumen: { modelos, ...r } }, disponible) => ({ ...r, disponible });
     res.json({
         visita: datosVisita(visita),
@@ -367,8 +382,8 @@ app.get("/api/ingreso/:cedula", manejar(async (req, res) => {
 // 2. Abre el inventario con sus modelos, productos y lo que ya estaba guardado
 app.get("/api/inventario/:tipo/:cedula", manejar(async (req, res) => {
     const tipo = validarTipo(req.params.tipo);
-    const visita = await obtenerVisita(req.params.cedula);
-    res.json(vistaInventario(tipo, visita, await abrirInventario(tipo, visita.sap)));
+    const visita = await consultarVisita(validarCedula(req.params.cedula));
+    res.json(vistaInventario(tipo, visita, await abrirInventario(tipo, visita)));
 }));
 
 // 3. Guarda o edita la cantidad de un producto: { id, cantidad }
@@ -380,8 +395,8 @@ app.put("/api/inventario/:tipo/:cedula/cantidad", manejar(async (req, res) => {
     }
     const visita = await obtenerVisita(req.params.cedula);
 
-    const resumen = await enOrden(`${tipo}|${visita.sap}`, async () => {
-        const { productos, registros, resumen: antes } = await abrirInventario(tipo, visita.sap);
+    const resumen = await enOrden(idInventario(tipo, visita), async () => {
+        const { productos, registros, resumen: antes } = await abrirInventario(tipo, visita);
         const producto = productos.find((p) => p.clave === mayusculas(req.body?.id));
         if (!producto) throw new ErrorApi(404, "PRODUCTO_NO_EXISTE", "Ese producto no pertenece a tu punto de venta.");
         if (antes.modelos.find((m) => m.modelo === producto.modelo).estado === TERMINADO) {
@@ -421,11 +436,11 @@ app.put("/api/inventario/:tipo/:cedula/cantidad", manejar(async (req, res) => {
                 id = await crear(coleccion, documento);
             } finally {
                 // Sin id no se sabe si quedó guardado: se vuelve a leer la base para no duplicar
-                if (!id) olvidarRegistros(tipo, visita.sap);
+                if (!id) olvidarRegistros(tipo, visita);
             }
             if (id) registros.set(producto.clave, { _id: id, ...documento });
         }
-        return resumir(productos, await obtenerRegistros(tipo, visita.sap));
+        return resumir(productos, await obtenerRegistros(tipo, visita));
     });
     res.json({ guardado: true, id: mayusculas(req.body.id), cantidad: Number(cantidad), ...resumen });
 }));
@@ -433,11 +448,11 @@ app.put("/api/inventario/:tipo/:cedula/cantidad", manejar(async (req, res) => {
 // 4. Finaliza un modelo. Si falta algo no cierra nada y responde qué productos faltan
 app.post("/api/inventario/:tipo/:cedula/finalizar", manejar(async (req, res) => {
     const tipo = validarTipo(req.params.tipo);
-    const visita = await obtenerVisita(req.params.cedula);
+    const visita = await consultarVisita(validarCedula(req.params.cedula));
     const modelo = mayusculas(req.body?.modelo);
 
-    const { resumen, registros } = await enOrden(`${tipo}|${visita.sap}`, async () => {
-        const inventario = await abrirInventario(tipo, visita.sap);
+    const { resumen, registros } = await enOrden(idInventario(tipo, visita), async () => {
+        const inventario = await abrirInventario(tipo, visita);
         const delModelo = inventario.productos.filter((p) => p.modelo === modelo);
         if (!delModelo.length) throw new ErrorApi(404, "MODELO_NO_EXISTE", "Ese modelo no pertenece a tu punto de venta.");
 
@@ -459,7 +474,7 @@ app.post("/api/inventario/:tipo/:cedula/finalizar", manejar(async (req, res) => 
     });
 
     const terminado = resumen.estado === TERMINADO;
-    if (terminado) cerrarGeneral(tipo, visita.sap, registros);
+    if (terminado) cerrarGeneral(tipo, visita, registros);
     console.log(`✅ ${TIPOS[tipo].registro} ${visita.sap}: modelo ${modelo} finalizado`);
     res.json({
         finalizado: true,

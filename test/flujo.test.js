@@ -12,12 +12,20 @@ const db = {
     usuarios_plastico: [
         { CEDULA: 111, NOMBRE: "Ana Pruebas", TELEFONO: 300 }, { CEDULA: 222, NOMBRE: "Beto Pruebas", TELEFONO: 301 },
         { CEDULA: 333, NOMBRE: "Caro", TELEFONO: 302 }, { CEDULA: 444, NOMBRE: "Dani", TELEFONO: 303 },
+        ...[555, 661, 662, 663, 664].map((CEDULA) => ({ CEDULA, NOMBRE: `Persona ${CEDULA}`, TELEFONO: 304 })),
     ],
     ingreso_salida_plastico: [
-        { CEDULA: 111, SAP: 1, FECHA_INGRESO: `${HOY}T00:00:00`, created: "2" },
+        { CEDULA: 111, SAP: 1, ESTADO: "En punto", FECHA_INGRESO: `${HOY}T00:00:00`, created: "2" },
         { CEDULA: 222, SAP: 1, FECHA_INGRESO: `${AYER}T00:00:00`, created: "1" },
         { CEDULA: 333, SAP: 2, FECHA_INGRESO: HOY.split("-").reverse().join("/"), created: "1" },
         { CEDULA: 444, SAP: 3, created: new Date().toISOString().slice(0, 23) },
+        { CEDULA: 555, SAP: 1, FECHA_INGRESO: HOY, ESTADO: "EN PUNTO", created: "1" },
+        { CEDULA: 661, SAP: 1, FECHA_INGRESO: HOY, ESTADO: "FUERA DEL PUNTO", created: "1" },
+        { CEDULA: 662, SAP: 1, FECHA_INGRESO: HOY, HORA_SALIDA: "17:00:00", created: "1" },
+        { CEDULA: 663, SAP: 1, FECHA: HOY, TIPO: "INGRESO", created: "1" },
+        { CEDULA: 663, SAP: 1, FECHA: HOY, TIPO: "SALIDA", created: "2" },
+        { CEDULA: 664, SAP: 1, FECHA_INGRESO: HOY, ESTADO: "FUERA DEL PUNTO", created: "1" },
+        { CEDULA: 664, SAP: 3, FECHA_INGRESO: HOY, ESTADO: "EN PUNTO", created: "2" },
     ],
     pdv_plastico: [1, 2, 3].map((n) => ({ SAP: n, PDV: `PUNTO ${n}`, POBLACION: "CALI" })),
     productos_plastico: [
@@ -167,4 +175,32 @@ test("final completo y ninguno se repite", async () => {
 
 test("ingreso sin campo de fecha usa la fecha de creación en hora de Colombia", async () => {
     assert.equal((await pedir("GET", "/ingreso/444")).visita.sap, "3");
+});
+
+test("quien ya marcó salida no puede inventariar", async () => {
+    for (const cedula of [661, 662, 663]) {
+        assert.equal((await pedir("GET", `/ingreso/${cedula}`)).codigo, "YA_SALIO");
+        assert.equal((await pedir("GET", `/inventario/inicial/${cedula}`)).codigo, "YA_SALIO");
+        assert.equal((await guardar("inicial", "ZOE BL|36", 1, cedula)).codigo, "YA_SALIO");
+    }
+    // Salió de un punto y volvió a ingresar en otro: vale el último ingreso
+    assert.equal((await pedir("GET", "/ingreso/664")).visita.sap, "3");
+});
+
+test("el avance es de cada persona, aunque estén en el mismo punto", async () => {
+    const { inventarios } = await pedir("GET", "/ingreso/555");
+    assert.equal(inventarios.inicial.estado, "PENDIENTE");
+    assert.equal(inventarios.inicial.disponible, true);
+    assert.equal((await pedir("GET", "/inventario/final/555")).codigo, "FALTA_INICIAL");
+    const r = await guardar("inicial", "ZOE BL|36", 7, 555);
+    assert.equal(r.modelos.find((m) => m.modelo === "ZOE").guardados, 1);
+    assert.equal(r.modelos.find((m) => m.modelo === "ARES").guardados, 0);
+    const filas = db.inventario_inicial_plastico.filter((x) => x.PRODUCTO === "ZOE BL");
+    assert.deepEqual(filas.map((x) => [x.CEDULA, x.CANTIDAD]), [[111, 2], [555, 7]]);
+});
+
+test("si marca salida a mitad del inventario no puede finalizar", async () => {
+    db.ingreso_salida_plastico.find((x) => x.CEDULA === 555).ESTADO = "SALIDA";
+    assert.equal((await finalizar("inicial", "ZOE", 555)).codigo, "YA_SALIO");
+    assert.equal(db.inventario_inicial_plastico.find((x) => x.CEDULA === 555).ESTADO_MODELO, "EN PROCESO");
 });

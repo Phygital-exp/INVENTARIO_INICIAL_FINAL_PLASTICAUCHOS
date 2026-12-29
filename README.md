@@ -14,8 +14,8 @@ Back del inventario inicial y final. Guarda el token fuera de la web y aplica to
 
 ## Reglas
 
-- Hay que tener ingreso registrado hoy (hora de Colombia).
-- El inventario es por punto de venta y día.
+- Hay que tener ingreso registrado hoy (hora de Colombia) y no haber marcado salida.
+- El inventario es de cada persona, por punto de venta y día.
 - Un modelo solo se finaliza con todas sus cantidades (0 es válido) y después no se edita.
 - El final exige el inicial terminado. Uno terminado no se repite.
 
