@@ -518,6 +518,39 @@ app.post("/api/inventario/:tipo/:cedula/finalizar", manejar(async (req, res) => 
     });
 }));
 
+// ========== PÁGINA (respaldo de GitHub Pages) ==========
+// /app/ muestra la página leyéndola de la rama Web, sin esperar a que GitHub Pages la publique
+const WEB_URL = "https://raw.githubusercontent.com/Phygital-exp/INVENTARIO_INICIAL_FINAL_PLASTICAUCHOS/Web";
+const TIPOS_ARCHIVO = { html: "text/html", js: "text/javascript", css: "text/css", webp: "image/webp" };
+const CACHE_WEB_MS = 60 * 1000;
+const cacheWeb = new Map();
+
+async function archivoWeb(ruta) {
+    const guardado = cacheWeb.get(ruta);
+    if (guardado && Date.now() < guardado.expira) return guardado.contenido;
+    try {
+        const r = await fetch(`${WEB_URL}/${ruta}`, { signal: AbortSignal.timeout(TIEMPO_MAXIMO_MS) });
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error(`GitHub respondió ${r.status}`);
+        const contenido = Buffer.from(await r.arrayBuffer());
+        cacheWeb.set(ruta, { contenido, expira: Date.now() + CACHE_WEB_MS });
+        return contenido;
+    } catch (err) {
+        console.error(`❌ Página ${ruta}:`, err.message);
+        if (guardado) return guardado.contenido;
+        throw new ErrorApi(502, "SIN_CONEXION", "No pudimos cargar la página. Intenta de nuevo.");
+    }
+}
+
+app.get("/app", (req, res, next) => (req.path.endsWith("/") ? next() : res.redirect("/app/")));
+app.get(/^\/app\/(index\.html|script\.js|styles\.css|fotos\/[a-z0-9-]+\.webp)?$/, manejar(async (req, res) => {
+    const ruta = req.params[0] || "index.html";
+    const contenido = await archivoWeb(ruta);
+    if (!contenido) return res.status(404).end();
+    res.set("Cache-Control", ruta.startsWith("fotos/") ? "public, max-age=86400" : "no-cache");
+    res.type(TIPOS_ARCHIVO[ruta.split(".").pop()]).send(contenido);
+}));
+
 // ========== ERRORES ==========
 app.use((req, res) => res.status(404).json({ codigo: "RUTA_NO_EXISTE", error: "Ruta no encontrada" }));
 
