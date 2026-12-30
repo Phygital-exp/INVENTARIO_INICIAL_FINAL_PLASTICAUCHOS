@@ -208,3 +208,20 @@ test("si marca salida a mitad del inventario no puede finalizar", async () => {
     assert.equal((await finalizar("inicial", "ZOE", 555)).codigo, "YA_SALIO");
     assert.equal(db.inventario_inicial_plastico.find((x) => x.CEDULA === 555).ESTADO_MODELO, "EN PROCESO");
 });
+
+test("finalizar envía de una vez todo lo escrito", async () => {
+    const con = (cantidades, modelo = "NIX") => pedir("POST", "/inventario/inicial/664/finalizar", { modelo, cantidades });
+    const filas = () => db.inventario_inicial_plastico.filter((r) => r.CEDULA === 664);
+    const falta = await con([{ id: "NIX BL|24", cantidad: "5" }]);
+    assert.deepEqual(falta.faltantes.map((f) => f.talla), [25]);
+    assert.equal((await con([{ id: "NIX BL|24", cantidad: "5" }, { id: "NIX BL|25", cantidad: "" }])).codigo, "CANTIDAD_INVALIDA");
+    assert.equal(filas().length, 0);
+
+    const todo = [{ id: "NIX BL|24", cantidad: "5" }, { id: "NIX BL|25", cantidad: "0" }];
+    fallar = true;
+    assert.equal((await con(todo)).codigo, "SIN_CONEXION");
+    fallar = false;
+    assert.equal((await con(todo)).finalizado, true);
+    assert.deepEqual(filas().map((r) => [r.TALLA, r.CANTIDAD, r.ESTADO_MODELO, r.ESTADO_GENERAL]).sort(),
+        [[24, 5, "TERMINADO", "TERMINADO"], [25, 0, "TERMINADO", "TERMINADO"]]);
+});

@@ -38,7 +38,7 @@ const CACHE_VISITA_MS = 30 * 1000; // corto: al marcar salida se debe bloquear p
 const TIEMPO_MAXIMO_MS = 30 * 1000;
 
 app.use(cors({ origin: ALLOWED_ORIGINS }));
-app.use(express.json({ limit: "20kb" }));
+app.use(express.json({ limit: "100kb" }));
 
 // ========== UTILIDADES ==========
 class ErrorApi extends Error {
@@ -363,6 +363,53 @@ function vistaInventario(tipo, visita, { productos, registros }) {
     };
 }
 
+function validarCantidad(cantidad) {
+    if (!/^\d+$/.test(cantidad) || Number(cantidad) > CANTIDAD_MAXIMA) {
+        throw new ErrorApi(400, "CANTIDAD_INVALIDA", "Escribe la cantidad solo con números. Si no tienes, escribe 0.");
+    }
+}
+
+// Crea o actualiza la cantidad de un producto y deja el registro al día
+async function guardarCantidad(tipo, visita, registros, producto, cantidad) {
+    const { coleccion, registro } = TIPOS[tipo];
+    const actual = registros.get(producto.clave);
+    const momento = { FECHA_REGISTRO: `${hoy()}T00:00:00`, HORA_REGISTRO: horaActual() };
+    if (actual) {
+        const cambios = {
+            CANTIDAD: Number(cantidad), CEDULA: numeroOTexto(visita.cedula), NOMBRE_USUARIO: visita.nombre,
+            TELEFONO: visita.telefono, ...momento, ESTADO_MODELO: EN_PROCESO, ESTADO_GENERAL: EN_PROCESO,
+        };
+        await actualizar(coleccion, actual._id, cambios);
+        Object.assign(actual, cambios);
+    } else {
+        const documento = {
+            REGISTRO: registro,
+            PRODUCTO: producto.producto,
+            TALLA: producto.talla,
+            CANTIDAD: Number(cantidad),
+            MODELO: producto.modelo,
+            SAP_PRODUCTO: producto.sapProducto,
+            NOMBRE_USUARIO: visita.nombre,
+            CEDULA: numeroOTexto(visita.cedula),
+            TELEFONO: visita.telefono,
+            SAP: numeroOTexto(visita.sap),
+            PDV: visita.pdv,
+            POBLACION: visita.poblacion,
+            ...momento,
+            ESTADO_MODELO: EN_PROCESO,
+            ESTADO_GENERAL: EN_PROCESO,
+        };
+        let id = null;
+        try {
+            id = await crear(coleccion, documento);
+        } finally {
+            // Sin id no se sabe si quedó guardado: se vuelve a leer la base para no duplicar
+            if (!id) olvidarRegistros(tipo, visita);
+        }
+        if (id) registros.set(producto.clave, { _id: id, ...documento });
+    }
+}
+
 // ========== RUTAS ==========
 app.get("/", (req, res) => res.json({ status: "ok", service: "proxy-inventario-plasticauchos" }));
 
@@ -391,9 +438,7 @@ app.get("/api/inventario/:tipo/:cedula", manejar(async (req, res) => {
 app.put("/api/inventario/:tipo/:cedula/cantidad", manejar(async (req, res) => {
     const tipo = validarTipo(req.params.tipo);
     const cantidad = texto(req.body?.cantidad);
-    if (!/^\d+$/.test(cantidad) || Number(cantidad) > CANTIDAD_MAXIMA) {
-        throw new ErrorApi(400, "CANTIDAD_INVALIDA", "Escribe la cantidad solo con números. Si no tienes, escribe 0.");
-    }
+    validarCantidad(cantidad);
     const visita = await obtenerVisita(req.params.cedula);
 
     const resumen = await enOrden(idInventario(tipo, visita), async () => {
@@ -404,64 +449,49 @@ app.put("/api/inventario/:tipo/:cedula/cantidad", manejar(async (req, res) => {
             throw new ErrorApi(409, "MODELO_TERMINADO", `El modelo ${producto.modelo} ya está finalizado y no se puede editar.`);
         }
 
-        const { coleccion, registro } = TIPOS[tipo];
-        const actual = registros.get(producto.clave);
-        const momento = { FECHA_REGISTRO: `${hoy()}T00:00:00`, HORA_REGISTRO: horaActual() };
-        if (actual) {
-            const cambios = {
-                CANTIDAD: Number(cantidad), CEDULA: numeroOTexto(visita.cedula), NOMBRE_USUARIO: visita.nombre,
-                TELEFONO: visita.telefono, ...momento, ESTADO_MODELO: EN_PROCESO, ESTADO_GENERAL: EN_PROCESO,
-            };
-            await actualizar(coleccion, actual._id, cambios);
-            Object.assign(actual, cambios);
-        } else {
-            const documento = {
-                REGISTRO: registro,
-                PRODUCTO: producto.producto,
-                TALLA: producto.talla,
-                CANTIDAD: Number(cantidad),
-                MODELO: producto.modelo,
-                SAP_PRODUCTO: producto.sapProducto,
-                NOMBRE_USUARIO: visita.nombre,
-                CEDULA: numeroOTexto(visita.cedula),
-                TELEFONO: visita.telefono,
-                SAP: numeroOTexto(visita.sap),
-                PDV: visita.pdv,
-                POBLACION: visita.poblacion,
-                ...momento,
-                ESTADO_MODELO: EN_PROCESO,
-                ESTADO_GENERAL: EN_PROCESO,
-            };
-            let id = null;
-            try {
-                id = await crear(coleccion, documento);
-            } finally {
-                // Sin id no se sabe si quedó guardado: se vuelve a leer la base para no duplicar
-                if (!id) olvidarRegistros(tipo, visita);
-            }
-            if (id) registros.set(producto.clave, { _id: id, ...documento });
-        }
+        await guardarCantidad(tipo, visita, registros, producto, cantidad);
         return resumir(productos, await obtenerRegistros(tipo, visita));
     });
     res.json({ guardado: true, id: mayusculas(req.body.id), cantidad: Number(cantidad), ...resumen });
 }));
 
-// 4. Finaliza un modelo. Si falta algo no cierra nada y responde qué productos faltan
+// 4. Finaliza un modelo: { modelo, cantidades: [{ id, cantidad }] }. "cantidades" es lo escrito sin enviar.
+// Si falta algo no guarda ni cierra nada y responde qué productos faltan
 app.post("/api/inventario/:tipo/:cedula/finalizar", manejar(async (req, res) => {
     const tipo = validarTipo(req.params.tipo);
     const visita = await consultarVisita(validarCedula(req.params.cedula));
     const modelo = mayusculas(req.body?.modelo);
+    const recibidas = req.body?.cantidades ?? [];
+    if (!Array.isArray(recibidas)) throw new ErrorApi(400, "DATOS_INVALIDOS", "Los datos enviados no son válidos.");
+    const cantidades = new Map(recibidas.map((c) => [mayusculas(c?.id), texto(c?.cantidad)]));
+    cantidades.forEach(validarCantidad);
 
     const { resumen, registros } = await enOrden(idInventario(tipo, visita), async () => {
-        const inventario = await abrirInventario(tipo, visita);
+        let inventario = await abrirInventario(tipo, visita);
         const delModelo = inventario.productos.filter((p) => p.modelo === modelo);
         if (!delModelo.length) throw new ErrorApi(404, "MODELO_NO_EXISTE", "Ese modelo no pertenece a tu punto de venta.");
 
-        const faltantes = delModelo.filter((p) => !tieneCantidad(inventario.registros.get(p.clave)));
+        const faltantes = delModelo.filter((p) => !cantidades.has(p.clave) && !tieneCantidad(inventario.registros.get(p.clave)));
         if (faltantes.length) {
             throw new ErrorApi(409, "FALTAN_PRODUCTOS",
                 `Te ${faltantes.length === 1 ? "falta 1 producto" : `faltan ${faltantes.length} productos`} por enviar en ${modelo}. Si no tienes, escribe 0.`,
                 { faltantes: faltantes.map((p) => ({ id: p.clave, producto: p.producto, talla: p.talla })) });
+        }
+
+        // Lo que ya está guardado igual no se vuelve a enviar
+        const porGuardar = delModelo.filter((p) => cantidades.has(p.clave)
+            && texto(inventario.registros.get(p.clave)?.CANTIDAD) !== String(Number(cantidades.get(p.clave))));
+        if (porGuardar.length) {
+            if (inventario.resumen.modelos.find((m) => m.modelo === modelo).estado === TERMINADO) {
+                throw new ErrorApi(409, "MODELO_TERMINADO", `El modelo ${modelo} ya está finalizado y no se puede editar.`);
+            }
+            const { registros } = inventario;
+            await enParalelo(porGuardar, (p) => guardarCantidad(tipo, visita, registros, p, cantidades.get(p.clave)));
+            inventario = await abrirInventario(tipo, visita);
+            if (delModelo.some((p) => !tieneCantidad(inventario.registros.get(p.clave)))) {
+                olvidarRegistros(tipo, visita);
+                throw new ErrorApi(502, "SIN_CONEXION", "No pudimos confirmar todas las cantidades. Toca Finalizar otra vez.");
+            }
         }
 
         const otrosListos = inventario.resumen.modelos.every((m) => m.modelo === modelo || m.estado === TERMINADO);
