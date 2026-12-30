@@ -266,6 +266,12 @@ async function abrirInventario(tipo) {
 }
 
 const pares = (n) => `${n} ${Number(n) === 1 ? "par" : "pares"}`;
+// Cada producto tiene su foto en fotos/, con el mismo nombre. Si no hay foto, queda el ícono
+function foto(producto) {
+    const archivo = normalizar(producto).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    return `<span class="foto">${icono("zapato")}<img src="fotos/${archivo}.webp" alt="" loading="lazy"
+        onload="this.parentNode.classList.add('lista')" onerror="this.remove()"></span>`;
+}
 const nombreTipo = () => `Inventario ${inventario.tipo}`;
 const buscador = (texto) => `
     <div class="buscador">
@@ -294,9 +300,9 @@ function pantallaModelos() {
             <h2>Elige un modelo</h2>
             <div class="modelos">${modelos.map((m) => `
                 <button class="modelo ${m.estado === TERMINADO ? "listo" : m.guardados ? "proceso" : ""}" data-modelo="${esc(m.modelo)}" type="button">
-                    <i class="miniatura">${icono(m.estado === TERMINADO ? "check" : "zapato")}</i>
+                    ${foto(m.productos[0].producto)}
                     <strong>${esc(m.modelo)}</strong>
-                    <small>${m.estado === TERMINADO ? "Terminado" : m.guardados ? `${m.guardados} de ${m.total} enviados` : `${m.total} por contar`}</small>
+                    <small>${m.estado === TERMINADO ? `${icono("check")} Terminado` : m.guardados ? `${m.guardados} de ${m.total} enviados` : `${m.total} por contar`}</small>
                     <span class="avance"><span style="width:${(m.guardados / m.total) * 100}%"></span></span>
                 </button>`).join("")}
             </div>
@@ -359,10 +365,10 @@ function pantallaModelo(nombre, idProducto) {
             <div class="progreso-barra"><div id="avance"></div></div>
             <p class="contador" id="contador"></p>
         </div>
-        <p class="ayuda">Escribe cuántos pares tienes y toca <strong>Enviar</strong>. Si no tienes, escribe <strong>0</strong>.</p>
+        <p class="ayuda">Escribe cuántos pares tienes en cada talla. Si no tienes, escribe <strong>0</strong>. Puedes enviar uno por uno, o llenar todo y tocar <strong>Finalizar</strong> al final.</p>
         <div id="productos">${[...grupos].map(([producto, tallas]) => `
             <section class="grupo">
-                <h2>${esc(producto)}</h2>
+                <h2>${foto(producto)}<span>${esc(producto)}</span></h2>
                 ${tallas.map((p) => `<div class="fila ${estaEnviado(p) ? "enviado" : ""}" data-id="${esc(p.id)}">${contenidoFila(p)}</div>`).join("")}
             </section>`).join("")}
         </div>
@@ -387,6 +393,8 @@ function pantallaModelo(nombre, idProducto) {
         e.target.value = e.target.value.replace(/\D/g, "");
         const { id } = productoDe(e.target.closest(".fila"));
         if (e.target.value === "") borradores.delete(id); else borradores.set(id, e.target.value);
+        e.target.closest(".fila").classList.remove("falta");
+        actualizarContador();
     });
     lista.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); enviar(e.target.closest(".fila"), true); }
@@ -400,6 +408,8 @@ function pantallaModelo(nombre, idProducto) {
 }
 
 const productoDe = (fila) => obtenerModelo().productos.find((p) => p.id === fila.dataset.id);
+// Lo que se ve escrito en la casilla, esté enviado o no
+const escrito = (p) => filaDe(p.id).querySelector("input").value;
 const filaDe = (id) => [...pantalla.querySelectorAll(".fila")].find((f) => f.dataset.id === id);
 
 function pintarFila(fila) {
@@ -412,10 +422,11 @@ function pintarFila(fila) {
 function actualizarContador() {
     const { productos } = obtenerModelo();
     const enviados = productos.filter(estaEnviado).length;
-    const faltan = productos.length - enviados;
-    $("avance").style.width = `${(enviados / productos.length) * 100}%`;
-    $("contador").textContent = faltan ? `${enviados} de ${productos.length} enviados · Faltan ${faltan}`
-        : `${enviados} de ${productos.length} enviados. Ya puedes finalizar.`;
+    const faltan = productos.filter((p) => escrito(p) === "").length;
+    const sinEnviar = productos.length - enviados - faltan;
+    $("avance").style.width = `${((productos.length - faltan) / productos.length) * 100}%`;
+    $("contador").textContent = [`${productos.length - faltan} de ${productos.length} llenos`,
+        sinEnviar && `${sinEnviar} sin enviar`, faltan ? `Faltan ${faltan}` : "Ya puedes finalizar"].filter(Boolean).join(" · ");
 }
 
 function editar(fila) {
@@ -487,25 +498,31 @@ async function mostrarFaltantes(faltantes) {
     const n = faltantes.length;
     await preguntar(`
         <h2>Te ${n === 1 ? "falta 1 producto" : `faltan ${n} productos`}</h2>
-        <p>Escribe la cantidad y toca <strong>Enviar</strong>. Si no tienes, escribe <strong>0</strong>.</p>
-        <ul class="faltantes">${faltantes.map((p) => `<li>${esc(p.producto)} · Talla <strong>${esc(p.talla)}</strong>${
-            borradores.has(p.id) ? " <em>(escrito, falta enviar)</em>" : ""}</li>`).join("")}</ul>`,
+        <p>Escribe la cantidad de estas tallas para poder finalizar. Si no tienes, escribe <strong>0</strong>.</p>
+        <ul class="faltantes">${faltantes.map((p) => `<li>${esc(p.producto)} · Talla <strong>${esc(p.talla)}</strong></li>`).join("")}</ul>`,
     [{ texto: "Ir al primero que falta", valor: "ir" }]);
     irAlProducto(faltantes[0].id);
 }
 
 async function finalizarModelo() {
-    const faltantes = obtenerModelo().productos.filter((p) => !estaEnviado(p));
+    const { productos } = obtenerModelo();
+    const faltantes = productos.filter((p) => escrito(p) === "");
     if (faltantes.length) return mostrarFaltantes(faltantes);
+    const cantidades = productos.filter((p) => !estaEnviado(p)).map((p) => ({ id: p.id, cantidad: escrito(p) }));
 
-    const r = await preguntar(`<h2>¿Finalizar ${esc(modeloActual)}?</h2><p>Después de finalizar <strong>ya no podrás cambiar</strong> las cantidades de este modelo.</p>
+    const r = await preguntar(`<h2>¿Seguro que quieres finalizar ${esc(modeloActual)}?</h2>
+        ${cantidades.length ? `<p>Se ${cantidades.length === 1 ? "enviará <strong>1 cantidad</strong> que escribiste" : `enviarán <strong>${cantidades.length} cantidades</strong> que escribiste`} y aún no habías enviado.</p>` : ""}
+        <p>Después de finalizar <strong>ya no podrás cambiar</strong> las cantidades de este modelo.</p>
         <p class="donde">${icono("pin")}<span><strong>${esc(visita.pdv)}</strong><br>${lugar()}</span></p>`,
-        [{ texto: "Sí, finalizar", valor: "si", clase: "verde" }, { texto: "No, seguir revisando", valor: "", clase: "claro" }]);
+        [{ texto: cantidades.length ? "Sí, enviar y finalizar" : "Sí, finalizar", valor: "si", clase: "verde" }, { texto: "No, seguir revisando", valor: "", clase: "claro" }]);
     if (r !== "si") return;
 
     try {
-        const datos = await conCarga("Finalizando el modelo, no cierres la página…",
-            () => api("POST", `/inventario/${inventario.tipo}/${cedula}/finalizar`, { modelo: modeloActual }));
+        const datos = await conCarga("Guardando todo, no cierres la página…",
+            () => api("POST", `/inventario/${inventario.tipo}/${cedula}/finalizar`, { modelo: modeloActual, cantidades }));
+        for (const c of cantidades) productos.find((p) => p.id === c.id).cantidad = Number(c.cantidad);
+        borradores.clear();
+        editando.clear();
         for (const m of datos.modelos) Object.assign(inventario.modelos.find((x) => x.modelo === m.modelo), m);
         Object.assign(inventario, { modelosTerminados: datos.modelosTerminados, modelosTotal: datos.modelosTotal, progreso: datos.progreso });
         if (datos.inventarioTerminado) return pantallaTerminado();
